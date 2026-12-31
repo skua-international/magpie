@@ -62,10 +62,36 @@ export function Servers() {
   const list = useAsync(() => servers.listServers({}), []);
   const sources = useAsync(() => modSources.listModSources({}), []);
   const action = useAction(list.reload);
+  const check = useAction(() => {});
+  const busy = action.busy || check.busy;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [logsFor, setLogsFor] = useState<{ id: string; name: string } | null>(null);
   const preset = usePresetDownload();
+
+  /// UpdateServer replaces a running server's pod, which disconnects
+  /// everyone on it, so that case asks first. The state is fetched rather
+  /// than read from the list, which may predate someone starting it.
+  ///
+  /// Runs under `check`, not `action`: `action` reloads the list when it
+  /// finishes, and that unmounts the edit form -- declining would discard
+  /// the edits.
+  const resync = (req: Parameters<typeof servers.updateServer>[0] & { id: string }, done?: () => void) =>
+    check.run(async () => {
+      const current = await servers.getServer({ id: req.id });
+      if (
+        current.desiredState === DesiredState.RUNNING &&
+        !window.confirm(
+          `"${current.name}" is running. Resyncing restarts it and disconnects everyone playing on it. Continue?`,
+        )
+      ) {
+        return;
+      }
+      await action.run(async () => {
+        await servers.updateServer(req);
+        done?.();
+      });
+    });
 
   if (list.loading) return <Spinner label="Loading servers…" />;
   if (list.error) return <Banner kind="error">{list.error}</Banner>;
@@ -82,6 +108,7 @@ export function Servers() {
       </header>
 
       {action.error && <Banner kind="error">{action.error}</Banner>}
+      {check.error && <Banner kind="error">{check.error}</Banner>}
       {preset.banner}
 
       {creating && (
@@ -109,13 +136,8 @@ export function Servers() {
             label: s.displayName || s.reference || s.id,
             kind: kindLabel(s.kind),
           }))}
-          busy={action.busy}
-          onSubmit={(req) =>
-            action.run(async () => {
-              await servers.updateServer(req);
-              setEditing(null);
-            })
-          }
+          busy={busy}
+          onSubmit={(req) => resync(req, () => setEditing(null))}
         />
       )}
 
@@ -189,8 +211,8 @@ export function Servers() {
                     else about a server is editable through it. */}
                 <Button
                   size="compact"
-                  disabled={action.busy}
-                  onClick={() => action.run(() => servers.updateServer({ id: s.id }))}
+                  disabled={busy}
+                  onClick={() => resync({ id: s.id })}
                 >
                   Resync
                 </Button>
@@ -372,7 +394,8 @@ function EditServer({
       <h3>Editing {server.name}</h3>
       <p className="muted">
         Saving also forces a resync of every Steam-backed source this server
-        references, including any just attached.
+        references, including any just attached. If the server is running, it
+        restarts and everyone on it is disconnected.
       </p>
       {dangling.length > 0 && (
         <Banner kind="info">
