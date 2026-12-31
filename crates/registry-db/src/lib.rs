@@ -465,32 +465,19 @@ pub async fn insert_refresh_token(
     Ok(())
 }
 
-/// Returns the owning user if `token_hash` is a currently valid (not
-/// expired, not revoked) refresh token.
-pub async fn valid_refresh_token_user(
-    pool: &PgPool,
-    token_hash: &str,
-) -> sqlx::Result<Option<Uuid>> {
-    let row: Option<(Uuid,)> =
-        sqlx::query_as("SELECT user_id FROM refresh_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()")
-            .bind(token_hash)
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.map(|(id,)| id))
-}
-
-/// Marks a refresh token used/invalid -- called on every `/auth/refresh`
-/// call against the *presented* token (rotation: each refresh token is
-/// single-use, a fresh one is issued alongside the new access token) and
-/// on explicit logout.
-pub async fn revoke_refresh_token(pool: &PgPool, token_hash: &str) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+/// Spends a refresh token: marks it used and returns its owner, if it was
+/// still valid. Each one is single-use (`/auth/refresh` issues a fresh one
+/// alongside the new access token). One statement, so that of two requests
+/// presenting the same token at once only one gets a session.
+pub async fn consume_refresh_token(pool: &PgPool, token_hash: &str) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "UPDATE refresh_tokens SET revoked_at = now()
+         WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
+         RETURNING user_id",
     )
     .bind(token_hash)
-    .execute(pool)
-    .await?;
-    Ok(())
+    .fetch_optional(pool)
+    .await
 }
 
 /// Links an already-known external identity to an existing, already

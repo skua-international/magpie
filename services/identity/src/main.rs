@@ -64,14 +64,8 @@ async fn main() -> Result<()> {
     let mut oauth_providers = HashMap::new();
     for provider in &cfg.providers {
         let redirect_uri = format!("{}/auth/{}/callback", cfg.base_url, provider.kind.as_str());
-        let client = OAuthProvider::new(
-            provider.kind,
-            provider.client_id.clone(),
-            provider.client_secret.clone(),
-            redirect_uri,
-        )?;
         info!("enabled OAuth2 provider: {}", provider.kind.as_str());
-        oauth_providers.insert(provider.kind, client);
+        oauth_providers.insert(provider.kind, OAuthProvider::new(provider, redirect_uri));
     }
     if oauth_providers.is_empty() {
         info!(

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::oauth::ProviderKind;
+use crate::oauth::{Identity, ProviderKind};
 use crate::tokens::{TokenIssuer, TokenPair};
 use crate::{state, steam};
 
@@ -98,7 +98,13 @@ pub async fn providers(State(app): State<Arc<AppState>>) -> Json<serde_json::Val
         .collect();
     configured.sort_unstable();
     names.extend(configured.into_iter().map(str::to_string));
-    Json(serde_json::json!({ "providers": names }))
+    // Only providers whose key says nothing to a person, i.e. "oidc".
+    let labels: HashMap<&str, &str> = app
+        .oauth_providers
+        .iter()
+        .filter_map(|(kind, provider)| Some((kind.as_str(), provider.label()?)))
+        .collect();
+    Json(serde_json::json!({ "providers": names, "labels": labels }))
 }
 
 /// `GET /auth/me` -- the caller's own identity and linked provider
@@ -194,7 +200,17 @@ pub async fn start(
         )
             .into_response();
     };
-    Json(json!({ "url": oauth.authorize_url(state_token).to_string() })).into_response()
+    match oauth.authorize_url(&app.http, state_token).await {
+        Ok(url) => Json(json!({ "url": url.to_string() })).into_response(),
+        Err(e) => {
+            tracing::error!("could not start a {provider} login: {e:#}");
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("{provider} login is not available right now"),
+            )
+                .into_response()
+        }
+    }
 }
 
 /// `GET /auth/:provider/callback` -- lands here directly from the
@@ -222,9 +238,13 @@ pub async fn callback(
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
 
-    let (provider_user_id, display_name) = if provider == "steam" {
+    let identity = if provider == "steam" {
         match steam::verify(&app.http, &query).await {
-            Ok(steam_id) => (steam_id.clone(), steam_id),
+            Ok(steam_id) => Identity {
+                provider_user_id: steam_id.clone(),
+                display_name: steam_id,
+                known_as: Vec::new(),
+            },
             Err(e) => return (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
         }
     } else {
@@ -255,6 +275,12 @@ pub async fn callback(
         }
     };
 
+    let Identity {
+        provider_user_id,
+        display_name,
+        known_as,
+    } = identity;
+
     let user_id_result = match claims.link_user_id {
         Some(existing_user_id) => registry_db::link_account_to_user(
             &app.pool,
@@ -269,11 +295,12 @@ pub async fn callback(
             match registry_db::find_linked_account(&app.pool, &provider, &provider_user_id).await {
                 Ok(Some(user_id)) => Ok(user_id),
                 Ok(None) => {
-                    registry_db::create_user_and_link(
+                    first_login(
                         &app.pool,
                         &provider,
                         &provider_user_id,
                         &display_name,
+                        &known_as,
                     )
                     .await
                 }
@@ -316,6 +343,45 @@ pub async fn callback(
         urlencode(&code)
     ))
     .into_response()
+}
+
+/// The account for a provider identity never seen before: the one its
+/// `known_as` accounts already belong to, or else a new one.
+async fn first_login(
+    pool: &sqlx::PgPool,
+    provider: &str,
+    provider_user_id: &str,
+    display_name: &str,
+    known_as: &[(String, String)],
+) -> sqlx::Result<Uuid> {
+    let mut existing = Vec::new();
+    for (known_provider, known_id) in known_as {
+        if let Some(user_id) =
+            registry_db::find_linked_account(pool, known_provider, known_id).await?
+            && !existing.contains(&user_id)
+        {
+            existing.push(user_id);
+        }
+    }
+    match existing[..] {
+        [user_id] => {
+            registry_db::link_account_to_user(
+                pool,
+                provider,
+                provider_user_id,
+                user_id,
+                display_name,
+            )
+            .await?;
+            tracing::info!("linked a new {provider} login to existing user {user_id}");
+            Ok(user_id)
+        }
+        // Several different accounts: merging them is the person's call,
+        // made by linking from the account page, not ours to guess.
+        _ => {
+            registry_db::create_user_and_link(pool, provider, provider_user_id, display_name).await
+        }
+    }
 }
 
 #[derive(Deserialize)]

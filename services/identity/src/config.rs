@@ -31,6 +31,24 @@ pub struct ProviderConfig {
     pub kind: crate::oauth::ProviderKind,
     pub client_id: String,
     pub client_secret: String,
+    /// Set for `ProviderKind::Oidc` only.
+    pub oidc: Option<OidcConfig>,
+}
+
+#[derive(Clone, Debug)]
+pub struct OidcConfig {
+    /// The server's issuer URL, as in its discovery document.
+    pub issuer: String,
+    /// What the login button says.
+    pub name: String,
+    /// A userinfo claim holding `{"discord": "<id>", "steam": "<id>", ...}`:
+    /// other accounts the OIDC server knows to be the same person. On
+    /// someone's first OIDC login, a match signs them in to the account
+    /// they already have here instead of making a new, empty one.
+    ///
+    /// This trusts the OIDC server to say who owns those accounts, so it is
+    /// off unless named, and must never be a claim people can edit.
+    pub link_claim: Option<String>,
 }
 
 impl Config {
@@ -75,8 +93,21 @@ impl Config {
                     kind,
                     client_id,
                     client_secret,
+                    oidc: None,
                 });
             }
+        }
+        if let Some(issuer) = optional_env("OIDC_ISSUER") {
+            providers.push(ProviderConfig {
+                kind: crate::oauth::ProviderKind::Oidc,
+                client_id: require_env("OIDC_CLIENT_ID")?,
+                client_secret: require_env("OIDC_CLIENT_SECRET")?,
+                oidc: Some(OidcConfig {
+                    issuer,
+                    name: optional_env("OIDC_NAME").unwrap_or_else(|| "SSO".into()),
+                    link_claim: optional_env("OIDC_LINK_CLAIM"),
+                }),
+            });
         }
 
         Ok(Self {
@@ -89,6 +120,10 @@ impl Config {
             providers,
         })
     }
+}
+
+fn optional_env(key: &str) -> Option<String> {
+    env::var(key).ok().filter(|v| !v.trim().is_empty())
 }
 
 fn require_env(key: &str) -> anyhow::Result<String> {

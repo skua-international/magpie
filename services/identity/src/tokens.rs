@@ -78,10 +78,9 @@ impl<'a> TokenIssuer<'a> {
         raw_refresh_token: &str,
     ) -> anyhow::Result<TokenPair> {
         let hash = hash_token(raw_refresh_token);
-        let user_id = registry_db::valid_refresh_token_user(pool, &hash)
+        let user_id = registry_db::consume_refresh_token(pool, &hash)
             .await?
             .ok_or_else(|| anyhow::anyhow!("invalid, expired, or already-used refresh token"))?;
-        registry_db::revoke_refresh_token(pool, &hash).await?;
         self.issue(pool, user_id).await
     }
 }

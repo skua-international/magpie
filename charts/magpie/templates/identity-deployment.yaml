@@ -74,6 +74,23 @@ spec:
                   optional: true
             {{- end }}
             {{- end }}
+            {{- with .Values.identity.oidc }}
+            {{- if .issuer }}
+            - name: OIDC_ISSUER
+              value: {{ .issuer | quote }}
+            - name: OIDC_NAME
+              value: {{ .name | quote }}
+            - name: OIDC_LINK_CLAIM
+              value: {{ .linkClaim | quote }}
+            {{- range list "OIDC_CLIENT_ID" "OIDC_CLIENT_SECRET" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "identity.oidc.secret is required with identity.oidc.issuer" $.Values.identity.oidc.secret }}
+                  key: {{ . }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /healthz

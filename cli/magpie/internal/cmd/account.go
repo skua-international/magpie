@@ -22,7 +22,7 @@ func accountCmd() *cobra.Command {
 func accountLinkCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "link <provider>",
-		Short: "Link another login provider (steam, discord, github, google) to this account",
+		Short: "Link another login provider (steam, discord, github, google, oidc) to this account",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			creds, err := ensureCredentials(c.Context())
