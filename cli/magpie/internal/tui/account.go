@@ -9,7 +9,7 @@ import (
 	"github.com/skua-international/magpie/cli/internal/auth"
 )
 
-var linkProviders = []string{"steam", "discord", "github", "google"}
+var linkProviders = []string{"steam", "discord", "github", "google", "oidc"}
 
 type accountState struct {
 	cursor  int

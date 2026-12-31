@@ -4,8 +4,10 @@ import {
   availableProviders,
   clearTokens,
   completeLoginFromUrl,
+  requestedProvider,
   startLogin,
   storedAccessToken,
+  type Provider,
 } from "./api/auth";
 import { errorMessage } from "./api/clients";
 import { Banner, Button } from "./components/ui";
@@ -48,7 +50,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   // Server-provided rather than hardcoded -- see availableProviders.
-  const [providers, setProviders] = useState<string[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
 
   useEffect(() => {
     const onHash = () => setTab(currentTab());
@@ -61,12 +63,20 @@ export function App() {
     // a provider means the URL carries an exchange code, and showing a
     // login screen for the instant it takes to redeem it would be a
     // flash of exactly the wrong thing.
-    completeLoginFromUrl()
-      .then((completed) => {
-        if (completed) setSignedIn(true);
-      })
-      .catch((err) => setError(errorMessage(err)))
-      .finally(() => setBooting(false));
+    const boot = async () => {
+      const requested = requestedProvider();
+      if (await completeLoginFromUrl()) {
+        setSignedIn(true);
+      } else if (requested && storedAccessToken() === null) {
+        await startLogin(requested, true);
+        return; // on its way to the provider: keep showing "Loading"
+      }
+      setBooting(false);
+    };
+    boot().catch((err) => {
+      setError(errorMessage(err));
+      setBooting(false);
+    });
   }, []);
 
   useEffect(() => {
@@ -88,11 +98,11 @@ export function App() {
         <div className="actions">
           {providers.map((provider) => (
             <Button
-              key={provider}
-              variant={provider === "steam" ? "primary" : "default"}
-              onClick={() => startLogin(provider).catch((e) => setError(errorMessage(e)))}
+              key={provider.id}
+              variant={provider.id === "steam" ? "primary" : "default"}
+              onClick={() => startLogin(provider.id).catch((e) => setError(errorMessage(e)))}
             >
-              {provider}
+              {provider.label}
             </Button>
           ))}
         </div>

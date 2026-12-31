@@ -267,6 +267,24 @@ identity:
   # all (OpenID 2.0). Not created by this chart. Optional: leave empty to
   # run with Steam-only login.
   oauthSecret: ""
+  # Your own OpenID Connect server (authentik, Keycloak, Zitadel, ...) as
+  # one more login option. Its app needs <baseUrl>/auth/oidc/callback as
+  # redirect URI and the scopes openid and profile. Off while issuer is empty.
+  oidc:
+    # As in the server's discovery document, i.e. the part of the address
+    # before /.well-known/openid-configuration.
+    issuer: ""
+    # What the login button says.
+    name: "SSO"
+    # Existing Secret with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET.
+    secret: ""
+    # Optional userinfo claim listing a person's other accounts, e.g.
+    # {"discord": "<user id>", "steam": "<SteamID64>"}. Someone who already
+    # signs in here with one of those then keeps that account, with its
+    # permissions, on their first login through this server. Only use a
+    # claim people cannot edit themselves: whoever controls it can become
+    # any of these users.
+    linkClaim: ""
   resources: {}
 
 # OpenTelemetry export. Metrics are always published in Prometheus format

@@ -119,6 +119,17 @@ To enable one or more:
    Only set the pairs you actually want enabled — `identity` enables a provider only if both its keys are present (`config.rs`), and warns at startup if none are (Steam-only, same as leaving this unset entirely).
 3. Set `identity.oauthSecret: magpie-oauth` (matching whatever name you used) and re-run `magpiectl upgrade`/`helm upgrade`.
 
+### Your own login server (OpenID Connect)
+
+Any OpenID Connect server (authentik, Keycloak, Zitadel, ...) can be one more login option:
+
+1. Create an app for magpie there, with redirect URI `<identity.baseUrl>/auth/oidc/callback` and the scopes `openid` and `profile`.
+2. Put its `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in a Secret, and set `identity.oidc.issuer`, `identity.oidc.secret` and `identity.oidc.name` (the text on the login button).
+
+People who already have an account here can link the new login from the Account page, like any other provider. To have that happen by itself, let the server report a person's other accounts in a userinfo claim, for example `{"discord": "<user id>"}`, and name that claim in `identity.oidc.linkClaim`. This trusts the server completely about who is who, so never use a claim people can edit themselves.
+
+A site that shows the web UI in a frame, on the same address, can open `/ui/?login=oidc` to skip the login page for someone it has already signed in. Its address has to be in `identity.allowedRedirectOrigins`.
+
 ### Arma server config
 
 `controller` renders every `ArmaServer`'s `main.cfg`/`basic.cfg` from a cluster-wide baseline ConfigMap (`charts/magpie/values.yaml`'s `armaConfig` block, one per install) merged with an optional per-server override ConfigMap (`ArmaServer.spec.configMap`, same key names, per-server wins key-by-key). The rendered files land as plain files under the server's own `SERVER_ROOT/configs/` on the host — not a mounted, read-only ConfigMap volume — so they stay hand-editable in place afterward if you need to.

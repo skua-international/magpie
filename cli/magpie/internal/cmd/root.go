@@ -64,7 +64,7 @@ func Root() *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&apiURL, "api-url", defaults.apiURL, "base URL of the cluster's public API (env MAGPIE_API_URL, or 'magpiectl target')")
-	root.PersistentFlags().StringVar(&loginProvider, "provider", "steam", "login provider: steam, discord, github, or google (prompts interactively if omitted on a TTY)")
+	root.PersistentFlags().StringVar(&loginProvider, "provider", "steam", "login provider: steam, discord, github, google, or oidc (prompts interactively if omitted on a TTY)")
 	root.PersistentFlags().StringVar(&namespace, "namespace", defaults.namespace, "target namespace (bare TUI invocation only -- subcommands like 'servers create'/'arma-config edit' have their own --namespace; env MAGPIE_NAMESPACE, or 'magpiectl target')")
 	root.PersistentFlags().StringVar(&release, "release", defaults.release, "helm release name (bare TUI invocation only -- same caveat as --namespace; env MAGPIE_RELEASE, or 'magpiectl target')")
 
@@ -85,7 +85,7 @@ func loginCmd() *cobra.Command {
 }
 
 func promptProvider() (string, error) {
-	options := []string{"steam", "discord", "github", "google"}
+	options := []string{"steam", "discord", "github", "google", "oidc"}
 	fmt.Println("? Which account would you like to log in with?")
 	for i, o := range options {
 		fmt.Printf("  %d. %s\n", i+1, o)

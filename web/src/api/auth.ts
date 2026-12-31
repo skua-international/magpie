@@ -26,6 +26,7 @@
 
 const ACCESS_KEY = "magpie.access_token";
 const REFRESH_KEY = "magpie.refresh_token";
+const RETURN_KEY = "magpie.return_to";
 
 export interface TokenPair {
   access_token: string;
@@ -59,13 +60,61 @@ export function callbackUrl(): string {
 /// when identity has credentials for them, and offering a button that
 /// 404s with "provider not configured" is worse than not offering it.
 /// Steam is always in the list -- it needs no app registration.
-export async function availableProviders(): Promise<string[]> {
+export async function availableProviders(): Promise<Provider[]> {
   const res = await fetch("/auth/providers", { headers: { Accept: "application/json" } });
   if (!res.ok) {
     throw new Error(`could not list login providers: ${res.status} ${await res.text()}`);
   }
-  const body = (await res.json()) as { providers?: string[] };
-  return body.providers ?? [];
+  const body = (await res.json()) as {
+    providers?: string[];
+    labels?: Record<string, string>;
+  };
+  return (body.providers ?? []).map((id) => ({ id, label: body.labels?.[id] ?? id }));
+}
+
+/// `?login=<provider>` signs in with that provider right away. It is for a
+/// site that embeds this page and has already signed the person in there.
+///
+/// Reads the parameter once: a reload after signing out, or after a failed
+/// attempt, shows the login buttons instead of trying again forever.
+export function requestedProvider(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const provider = params.get("login");
+  if (provider) dropFromUrl(params, "login");
+  return provider;
+}
+
+function dropFromUrl(params: URLSearchParams, name: string) {
+  params.delete(name);
+  const rest = params.toString();
+  window.history.replaceState(
+    {},
+    "",
+    window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash,
+  );
+}
+
+/// Sends the whole tab to a provider's page, even when this page is shown
+/// inside another one: Steam, Discord, GitHub and Google all refuse to be
+/// framed. completeLoginFromUrl finds the way back to the outer page.
+function leaveTo(url: string) {
+  const top = window.top;
+  if (top && top !== window) {
+    try {
+      sessionStorage.setItem(RETURN_KEY, top.location.href);
+    } catch {
+      // Embedded by another origin, whose address is not ours to read.
+    }
+    top.location.assign(url);
+    return;
+  }
+  window.location.assign(url);
+}
+
+export interface Provider {
+  id: string;
+  /// What to call it on a button.
+  label: string;
 }
 
 export interface LinkedAccount {
@@ -79,10 +128,12 @@ export async function whoAmI(): Promise<{
   subject: string;
   accounts: LinkedAccount[];
 }> {
-  const token = storedAccessToken();
-  const res = await fetch("/auth/me", {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  const ask = () => {
+    const token = storedAccessToken();
+    return fetch("/auth/me", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  };
+  let res = await ask();
+  if (res.status === 401 && (await refresh())) res = await ask();
   if (!res.ok) {
     throw new Error(`could not load account: ${res.status} ${await res.text()}`);
   }
@@ -112,10 +163,12 @@ export async function linkProvider(provider: string): Promise<void> {
     throw new Error(`could not start linking: ${res.status} ${await res.text()}`);
   }
   const body = (await res.json()) as { url: string };
-  window.location.assign(body.url);
+  leaveTo(body.url);
 }
 
-export async function startLogin(provider: string): Promise<void> {
+/// `inPlace` keeps the login inside the frame this page is shown in, for a
+/// provider that will answer without showing anything (see requestedProvider).
+export async function startLogin(provider: string, inPlace = false): Promise<void> {
   const url = new URL(`/auth/${provider}/start`, window.location.origin);
   url.searchParams.set("redirect_uri", callbackUrl());
 
@@ -128,7 +181,8 @@ export async function startLogin(provider: string): Promise<void> {
     throw new Error(`login could not be started: ${res.status} ${await res.text()}`);
   }
   const body = (await res.json()) as { url: string };
-  window.location.assign(body.url);
+  if (inPlace) window.location.assign(body.url);
+  else leaveTo(body.url);
 }
 
 /// Completes a login if the current URL carries an exchange code.
@@ -142,13 +196,7 @@ export async function completeLoginFromUrl(): Promise<boolean> {
   const code = params.get("code");
   if (!code) return false;
 
-  params.delete("code");
-  const clean = params.toString();
-  window.history.replaceState(
-    {},
-    "",
-    window.location.pathname + (clean ? `?${clean}` : ""),
-  );
+  dropFromUrl(params, "code");
 
   const res = await fetch("/auth/exchange", {
     method: "POST",
@@ -159,13 +207,31 @@ export async function completeLoginFromUrl(): Promise<boolean> {
     throw new Error(`could not complete login: ${res.status} ${await res.text()}`);
   }
   storeTokens((await res.json()) as TokenPair);
+
+  const returnTo = sessionStorage.getItem(RETURN_KEY);
+  if (returnTo && window.top === window) {
+    sessionStorage.removeItem(RETURN_KEY);
+    window.location.replace(returnTo);
+  }
   return true;
 }
+
+let refreshing: Promise<boolean> | null = null;
 
 /// Trades the refresh token for a new pair. Returns false when there's
 /// nothing to refresh with or the token is spent, which the caller treats
 /// as "signed out" rather than an error worth showing.
-export async function refresh(): Promise<boolean> {
+///
+/// One at a time: a refresh token works once, and a page's several requests
+/// all find out together that the access token has expired.
+export function refresh(): Promise<boolean> {
+  refreshing ??= refreshOnce().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+async function refreshOnce(): Promise<boolean> {
   const refreshToken = sessionStorage.getItem(REFRESH_KEY);
   if (!refreshToken) return false;
 

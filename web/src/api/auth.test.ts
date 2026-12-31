@@ -6,6 +6,7 @@ import {
   clearTokens,
   completeLoginFromUrl,
   refresh,
+  requestedProvider,
   storedAccessToken,
 } from "./auth";
 
@@ -46,7 +47,15 @@ describe("callbackUrl", () => {
 describe("availableProviders", () => {
   it("returns what the server reports", () => {
     mockFetch(() => json({ providers: ["steam", "discord"] }));
-    return expect(availableProviders()).resolves.toEqual(["steam", "discord"]);
+    return expect(availableProviders()).resolves.toEqual([
+      { id: "steam", label: "steam" },
+      { id: "discord", label: "discord" },
+    ]);
+  });
+
+  it("uses the label a provider comes with", () => {
+    mockFetch(() => json({ providers: ["steam", "oidc"], labels: { oidc: "Example" } }));
+    return expect(availableProviders()).resolves.toContainEqual({ id: "oidc", label: "Example" });
   });
 
   it("tolerates a response with no providers key", () => {
@@ -57,6 +66,16 @@ describe("availableProviders", () => {
   it("throws with the server's own body, which explains the cause", () => {
     mockFetch(() => new Response("nope", { status: 500 }));
     return expect(availableProviders()).rejects.toThrow(/500/);
+  });
+});
+
+describe("requestedProvider", () => {
+  it("is read once, and leaves the rest of the address alone", () => {
+    window.history.replaceState({}, "", "/ui/?login=oidc&x=1#/mods");
+    expect(requestedProvider()).toBe("oidc");
+    expect(window.location.search).toBe("?x=1");
+    expect(window.location.hash).toBe("#/mods");
+    expect(requestedProvider()).toBeNull();
   });
 });
 
@@ -102,6 +121,20 @@ describe("completeLoginFromUrl", () => {
 });
 
 describe("refresh", () => {
+  it("spends the refresh token once for requests that fail together", async () => {
+    sessionStorage.setItem("magpie.refresh_token", "r1");
+    const fetchSpy = mockFetch(() => json({ access_token: "a2", refresh_token: "r2" }));
+    await expect(Promise.all([refresh(), refresh(), refresh()])).resolves.toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    // And again later, with the new token.
+    await refresh();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("returns false with nothing to refresh with", async () => {
     const fetchSpy = mockFetch(() => json({}));
     await expect(refresh()).resolves.toBe(false);

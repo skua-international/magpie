@@ -28,7 +28,8 @@ export function Account() {
   // Steam is always offered by the server, but a provider already linked
   // isn't worth offering again -- linking the same one twice is a no-op
   // at best.
-  const linkable = (providers.data ?? []).filter((p) => !linkedProviders.has(p));
+  const linkable = (providers.data ?? []).filter((p) => !linkedProviders.has(p.id));
+  const label = (id: string) => providers.data?.find((p) => p.id === id)?.label ?? id;
 
   return (
     <section>
@@ -48,7 +49,7 @@ export function Account() {
         rowKey={(a) => `${a.provider}:${a.provider_user_id}`}
         empty="No linked accounts."
         columns={[
-          { header: "Provider", cell: (a) => a.provider },
+          { header: "Provider", cell: (a) => label(a.provider) },
           { header: "Name", cell: (a) => a.display_name || <span className="muted">—</span> },
           {
             header: "ID",
@@ -69,12 +70,12 @@ export function Account() {
           <div className="actions">
             {linkable.map((provider) => (
               <Button
-                key={provider}
+                key={provider.id}
                 onClick={() =>
-                  linkProvider(provider).catch((e) => setError(errorMessage(e)))
+                  linkProvider(provider.id).catch((e) => setError(errorMessage(e)))
                 }
               >
-                Link {provider}
+                Link {provider.label}
               </Button>
             ))}
           </div>
