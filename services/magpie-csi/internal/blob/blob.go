@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,10 +49,23 @@ const headroomBytes = 5 << 30
 // target actually needs, not the instant it's 1 byte over.
 const shrinkHysteresisBytes = 1 << 30
 
+// publishMinFreeBytes is how much free space EnsurePublishable needs to
+// see before it skips full reconciliation. Deliberately below
+// headroomBytes: reconciliation leaves the blob with about headroomBytes
+// free, so requiring all of it would send nearly every publish down the
+// slow path as soon as anything was written.
+const publishMinFreeBytes = headroomBytes / 2
+
 type Manager struct {
 	imagePath    string
 	mountPath    string
 	maxSizeBytes int64 // 0 == unlimited
+
+	// ready is set once EnsureCapacity has seen the blob through to a
+	// usable state. A mounted blob isn't enough on its own: bootstrap
+	// mounts it before creating the content subvolume, and
+	// EnsurePublishable checks without holding mu.
+	ready atomic.Bool
 
 	mu sync.Mutex
 	// reservations is space callers have declared they're about to use
@@ -111,8 +125,8 @@ func NewManager(imagePath, mountPath string, maxSizeBytes int64) *Manager {
 // deleted). This is deliberately parameter-free: there is no
 // "bytesNeeded" a caller could pass 0 for and silently skip real
 // reconciliation -- every single call, from every call site (see
-// node.go's NodeStageVolume/NodePublishVolume, and Watch below), does
-// the same real check. That's a direct fix for a live incident
+// node.go's NodeStageVolume, EnsurePublishable's slow path, and Watch
+// below), does the same real check. That's a direct fix for a live incident
 // (2026-07-25): every existing call site used to pass a hardcoded
 // bytesNeeded=0, which is trivially satisfied by any amount of free
 // space including zero, so the blob silently filled to 100% and never
@@ -145,12 +159,14 @@ func (m *Manager) EnsureCapacity(ctx context.Context) (GrowOutcome, error) {
 		if err := m.bootstrap(ctx, m.clamp(floor)); err != nil {
 			return GrowOutcome{}, fmt.Errorf("failed to bootstrap blob filesystem: %w", err)
 		}
+		m.ready.Store(true)
 		total, free, err := m.statvfs(ctx)
 		if err != nil {
 			return GrowOutcome{}, err
 		}
 		return GrowOutcome{TotalBytes: total, FreeBytes: free, Grew: true}, nil
 	}
+	m.ready.Store(true)
 
 	total, free, err := m.statvfs(ctx)
 	if err != nil {
@@ -188,6 +204,30 @@ func (m *Manager) EnsureCapacity(ctx context.Context) (GrowOutcome, error) {
 		return GrowOutcome{}, err
 	}
 	return GrowOutcome{TotalBytes: total, FreeBytes: free, Grew: grew, Shrunk: shrunk}, nil
+}
+
+// EnsurePublishable is the per-Pod check NodePublishVolume makes before
+// snapshotting: is the blob mounted, with enough room to be going on
+// with? If so it returns without taking mu or walking the content tree.
+// EnsureCapacity does both, so concurrent Pod starts used to queue
+// behind each other's `du`, and behind any shrink in progress.
+//
+// Otherwise it falls back to a full EnsureCapacity. Free space is really
+// measured on every call, so this can't silently skip a filling blob the
+// way the old bytesNeeded=0 did (see EnsureCapacity). Restoring the full
+// headroom above publishMinFreeBytes is left to Watch.
+func (m *Manager) EnsurePublishable(ctx context.Context) error {
+	if m.ready.Load() {
+		// mounted is checked before statvfs: df on an unmounted path
+		// would report the host filesystem's free space instead.
+		if mounted, err := m.isMounted(ctx); err == nil && mounted {
+			if _, free, err := m.statvfs(ctx); err == nil && free >= publishMinFreeBytes {
+				return nil
+			}
+		}
+	}
+	_, err := m.EnsureCapacity(ctx)
+	return err
 }
 
 // Reserve records that `bytes` are about to be written under `key` and
