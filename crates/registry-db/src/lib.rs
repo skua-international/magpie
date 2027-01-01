@@ -223,6 +223,14 @@ pub async fn scopes_for_subject(pool: &PgPool, subject: &str) -> sqlx::Result<Ve
     Ok(row.map(|(scopes,)| scopes).unwrap_or_default())
 }
 
+/// Subjects with stored scopes whose name starts with `prefix`.
+pub async fn subjects_with_prefix(pool: &PgPool, prefix: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT subject FROM acl_grants WHERE starts_with(subject, $1)")
+        .bind(prefix)
+        .fetch_all(pool)
+        .await
+}
+
 /// SteamID64s (linked_accounts.provider_user_id, provider = "steam") of
 /// every identity holding `scope` (or the coarse "*" grant) -- used by
 /// services/controller's arma_config to populate main.cfg's admins[]/

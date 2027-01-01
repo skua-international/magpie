@@ -2285,6 +2285,8 @@ dependencies = [
  "base64 0.23.0",
  "chrono",
  "jsonwebtoken",
+ "k8s-openapi",
+ "kube",
  "oauth2",
  "observability",
  "registry-db",

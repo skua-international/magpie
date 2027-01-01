@@ -33,6 +33,8 @@ pub struct AppState {
     pub issuer: String,
     pub audience: String,
     pub oauth_providers: HashMap<ProviderKind, crate::oauth::OAuthProvider>,
+    /// `None` if none are configured.
+    pub service_accounts: Option<crate::service_account::ServiceAccounts>,
     pub exchange_codes: Mutex<HashMap<String, ExchangeEntry>>,
 }
 
@@ -434,6 +436,44 @@ pub async fn exchange(
             "invalid, expired, or already-used exchange code",
         )
             .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ServiceAccountRequest {
+    token: String,
+}
+
+/// `POST /auth/service-account` -- trades a Kubernetes ServiceAccount token
+/// for an access token. There is no refresh token: the caller's pod always
+/// has a current ServiceAccount token to come back with.
+pub async fn service_account(
+    State(app): State<Arc<AppState>>,
+    Json(body): Json<ServiceAccountRequest>,
+) -> Response {
+    let Some(accounts) = &app.service_accounts else {
+        return (StatusCode::NOT_FOUND, "no service accounts are configured").into_response();
+    };
+    let subject = match accounts.verify(&body.token).await {
+        Ok(Some(subject)) => subject,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                "invalid or unknown service account",
+            )
+                .into_response();
+        }
+        Err(e) => {
+            tracing::error!("cannot check a service account token: {e:#}");
+            return (StatusCode::BAD_GATEWAY, "cannot check the token right now").into_response();
+        }
+    };
+    match app.token_issuer().access_token(subject) {
+        Ok(token) => Json(token).into_response(),
+        Err(e) => {
+            tracing::error!("cannot issue a token: {e:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "cannot issue a token").into_response()
+        }
     }
 }
 

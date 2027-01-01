@@ -22,9 +22,15 @@ spec:
         {{- include "magpie.prometheusAnnotations" (dict "port" .Values.identity.service.port) | nindent 8 }}
     spec:
       {{- include "magpie.imagePullSecrets" . | nindent 6 }}
+      {{- if .Values.identity.serviceAccounts }}
+      # Only to have Kubernetes check the tokens of programs that sign in,
+      # see identity-rbac.yaml.
+      serviceAccountName: {{ include "magpie.fullname" . }}-identity
+      {{- else }}
       # No ServiceAccount token needed -- this service never talks to the
       # Kubernetes API, only Postgres.
       automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         runAsNonRoot: true
       initContainers:
@@ -58,6 +64,10 @@ spec:
             - name: JWT_AUDIENCE
               value: {{ required "jwt.audience is required" .Values.jwt.audience | quote }}
             {{- include "magpie.postgresEnv" . | nindent 12 }}
+            {{- with .Values.identity.serviceAccounts }}
+            - name: SERVICE_ACCOUNTS
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- if .Values.identity.oauthSecret }}
             {{- range list "DISCORD" "GITHUB" "GOOGLE" }}
             - name: {{ . }}_CLIENT_ID

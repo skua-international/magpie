@@ -1,6 +1,7 @@
 mod config;
 mod handlers;
 mod oauth;
+mod service_account;
 mod signing;
 mod state;
 mod steam;
@@ -73,6 +74,23 @@ async fn main() -> Result<()> {
         );
     }
 
+    // Also with an empty list: that is what takes the access of an account
+    // that was removed from it.
+    service_account::sync_grants(&pool, &cfg.service_accounts).await?;
+    let service_accounts = if cfg.service_accounts.is_empty() {
+        None
+    } else {
+        info!(
+            "{} service account(s) may sign in",
+            cfg.service_accounts.len()
+        );
+        Some(service_account::ServiceAccounts::new(
+            kube::Client::try_default().await?,
+            cfg.service_accounts,
+            cfg.audience.clone(),
+        ))
+    };
+
     let app_state = Arc::new(AppState {
         pool,
         signer,
@@ -82,6 +100,7 @@ async fn main() -> Result<()> {
         issuer: cfg.issuer,
         audience: cfg.audience,
         oauth_providers,
+        service_accounts,
         exchange_codes: Mutex::new(HashMap::new()),
     });
 
@@ -104,6 +123,7 @@ async fn main() -> Result<()> {
         .route("/auth/{provider}/callback", get(handlers::callback))
         .route("/auth/refresh", post(handlers::refresh))
         .route("/auth/exchange", post(handlers::exchange))
+        .route("/auth/service-account", post(handlers::service_account))
         .with_state(app_state);
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;

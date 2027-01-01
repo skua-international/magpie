@@ -25,6 +25,8 @@ pub struct Config {
     /// be known in advance.
     pub allowed_redirect_origins: Vec<String>,
     pub providers: Vec<ProviderConfig>,
+    /// Programs in this cluster that may sign in, see `service_account`.
+    pub service_accounts: crate::service_account::Accounts,
 }
 
 pub struct ProviderConfig {
@@ -118,6 +120,9 @@ impl Config {
             issuer: require_env("JWT_ISSUER")?,
             audience: require_env("JWT_AUDIENCE")?,
             providers,
+            service_accounts: crate::service_account::parse(
+                optional_env("SERVICE_ACCOUNTS").as_deref().unwrap_or("[]"),
+            )?,
         })
     }
 }

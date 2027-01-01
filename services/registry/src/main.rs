@@ -76,6 +76,17 @@ fn required_scope(path: &str) -> Option<&'static str> {
     }
 }
 
+/// The RPC library stops at 4 MB, and a mission or a zipped mod arrives as
+/// one message. Requests are only read this far once `require_auth` has let
+/// the caller in.
+const MAX_UPLOAD: usize = 128 * 1024 * 1024;
+
+fn upload_limits() -> connectrpc::Limits {
+    connectrpc::Limits::default()
+        .max_request_body_size(MAX_UPLOAD)
+        .max_message_size(MAX_UPLOAD)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Non-blocking + JSON -- same pattern as launcher/src/main.rs,
@@ -142,7 +153,7 @@ async fn main() -> Result<()> {
     // shouldn't need a bearer token.
     let connect_service = tower::ServiceBuilder::new()
         .layer(middleware::from_fn_with_state(auth_state, require_auth))
-        .service(connect.into_axum_service());
+        .service(connect.into_axum_service().with_limits(upload_limits()));
 
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
