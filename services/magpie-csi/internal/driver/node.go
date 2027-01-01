@@ -116,7 +116,7 @@ func (d *Driver) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 	if req.GetVolumeId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "volume_id is required")
 	}
-	if _, err := d.blob.EnsureCapacity(ctx); err != nil {
+	if err := d.blob.EnsurePublishable(ctx); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to mount blob: %v", err)
 	}
 	contentPath := filepath.Join(d.blobMount, "content")

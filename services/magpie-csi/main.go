@@ -56,7 +56,7 @@ func main() {
 	// sync-daemon startup sync (a dozen-plus depots downloading in
 	// parallel) can blow through the 5GiB headroom well inside a 5-minute
 	// gap between checks, with no other trigger catching it in between --
-	// mount-time EnsureCapacity calls (NodeStageVolume/NodePublishVolume)
+	// mount-time capacity checks (NodeStageVolume/NodePublishVolume)
 	// only fire once per Pod lifecycle, not per write. This narrows the
 	// exposure window; it doesn't eliminate the race outright (a fast
 	// enough burst can still outrun any fixed poll interval) -- see
