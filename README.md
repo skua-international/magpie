@@ -130,6 +130,27 @@ People who already have an account here can link the new login from the Account 
 
 A site that shows the web UI in a frame, on the same address, can open `/ui/?login=oidc` to skip the login page for someone it has already signed in. Its address has to be in `identity.allowedRedirectOrigins`.
 
+### Programs
+
+A program in the same cluster, such as a chat bot, can use the API without a password. List its ServiceAccount and what it may do in `identity.serviceAccounts`:
+
+```yaml
+identity:
+  serviceAccounts:
+    - {namespace: bots, name: my-bot, scopes: ["missions:read", "missions:write"]}
+```
+
+Mount a token meant for magpie into its pod (the audience is `jwt.audience`):
+
+```yaml
+volumes:
+  - name: magpie-token
+    projected:
+      sources: [{serviceAccountToken: {audience: magpie, path: token}}]
+```
+
+The program posts that token as `{"token": "..."}` to `/auth/service-account`, and gets an `access_token` that works for an hour, to send as `Authorization: Bearer <access_token>`. Kubernetes replaces the mounted token regularly, so read the file each time.
+
 ### Arma server config
 
 `controller` renders every `ArmaServer`'s `main.cfg`/`basic.cfg` from a cluster-wide baseline ConfigMap (`charts/magpie/values.yaml`'s `armaConfig` block, one per install) merged with an optional per-server override ConfigMap (`ArmaServer.spec.configMap`, same key names, per-server wins key-by-key). The rendered files land as plain files under the server's own `SERVER_ROOT/configs/` on the host — not a mounted, read-only ConfigMap volume — so they stay hand-editable in place afterward if you need to.

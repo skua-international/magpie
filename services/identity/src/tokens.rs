@@ -25,6 +25,12 @@ pub struct TokenPair {
     pub expires_in: i64,
 }
 
+#[derive(Serialize)]
+pub struct AccessToken {
+    pub access_token: String,
+    pub expires_in: i64,
+}
+
 #[derive(Serialize, Deserialize)]
 struct AccessClaims {
     sub: String,
@@ -41,16 +47,23 @@ pub struct TokenIssuer<'a> {
 }
 
 impl<'a> TokenIssuer<'a> {
-    pub async fn issue(&self, pool: &PgPool, user_id: Uuid) -> anyhow::Result<TokenPair> {
+    pub fn access_token(&self, subject: String) -> anyhow::Result<AccessToken> {
         let now = Utc::now();
         let claims = AccessClaims {
-            sub: user_id.to_string(),
+            sub: subject,
             iss: self.issuer.clone(),
             aud: self.audience.clone(),
             exp: (now + Duration::seconds(ACCESS_TOKEN_TTL_SECS)).timestamp(),
             iat: now.timestamp(),
         };
-        let access_token = self.signer.sign(&claims)?;
+        Ok(AccessToken {
+            access_token: self.signer.sign(&claims)?,
+            expires_in: ACCESS_TOKEN_TTL_SECS,
+        })
+    }
+
+    pub async fn issue(&self, pool: &PgPool, user_id: Uuid) -> anyhow::Result<TokenPair> {
+        let access = self.access_token(user_id.to_string())?;
 
         let raw_refresh = random_token();
         let hash = hash_token(&raw_refresh);
@@ -58,14 +71,14 @@ impl<'a> TokenIssuer<'a> {
             pool,
             &hash,
             user_id,
-            now + Duration::days(REFRESH_TOKEN_TTL_DAYS),
+            Utc::now() + Duration::days(REFRESH_TOKEN_TTL_DAYS),
         )
         .await?;
 
         Ok(TokenPair {
-            access_token,
+            access_token: access.access_token,
             refresh_token: raw_refresh,
-            expires_in: ACCESS_TOKEN_TTL_SECS,
+            expires_in: access.expires_in,
         })
     }
 

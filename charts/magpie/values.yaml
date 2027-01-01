@@ -218,7 +218,8 @@ jwt:
 # by convention. Holds the cluster's only JWT signing key (generated on
 # first boot, persisted in Postgres) and every OAuth2 client secret --
 # treat its RBAC/network exposure with the most care of anything here (it
-# has none of the former: never touches the Kubernetes API at all).
+# has none of the former unless serviceAccounts is set, and then only the
+# right to have Kubernetes check a token).
 identity:
   image:
     repository: "ghcr.io/skua-international/magpie/identity"
@@ -285,6 +286,15 @@ identity:
     # claim people cannot edit themselves: whoever controls it can become
     # any of these users.
     linkClaim: ""
+  # Programs in this cluster that may use the API, such as a chat bot, each
+  # as {namespace, name, scopes}. They sign in with a token Kubernetes gives
+  # their pod, so there is no password. See "Programs" in the README. Every
+  # change here takes effect when identity restarts; taking an account out
+  # also takes its access.
+  serviceAccounts: []
+  #  - namespace: bots
+  #    name: my-bot
+  #    scopes: ["missions:read", "missions:write"]
   resources: {}
 
 # OpenTelemetry export. Metrics are always published in Prometheus format

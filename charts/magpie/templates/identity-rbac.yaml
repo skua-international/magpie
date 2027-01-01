@@ -1,0 +1,39 @@
+{{- if .Values.identity.serviceAccounts }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "magpie.fullname" . }}-identity
+  namespace: {{ include "magpie.namespace" . }}
+  labels:
+    {{- include "magpie.labels" . | nindent 4 }}
+{{- if .Values.rbac.create }}
+---
+# Asking whether a token is real is all this allows. It reads nothing, and
+# unlike the built-in system:auth-delegator it cannot ask what someone may do.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "magpie.fullname" . }}-identity
+  labels:
+    {{- include "magpie.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "magpie.fullname" . }}-identity
+  labels:
+    {{- include "magpie.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "magpie.fullname" . }}-identity
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "magpie.fullname" . }}-identity
+    namespace: {{ include "magpie.namespace" . }}
+{{- end }}
+{{- end }}
