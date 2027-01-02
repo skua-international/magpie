@@ -86,6 +86,13 @@ async fn wait_for_ports_free(port: u16) -> Result<()> {
 /// `additional_params` concern, not a first-class knob), and
 /// arma_config.rs itself only ever writes those two exact filenames.
 pub async fn run(cfg: &Config, mods: Vec<String>, process_start: std::time::Instant) -> Result<()> {
+    // Before anything that can take a while: this is PID 1, so a signal
+    // that arrives with no handler installed is dropped, not acted on.
+    // One that arrives before the select below is kept for it.
+    let mut sigterm =
+        signal(SignalKind::terminate()).context("failed to install SIGTERM handler")?;
+    let mut sigint = signal(SignalKind::interrupt()).context("failed to install SIGINT handler")?;
+
     let mut args = vec![
         format!(
             "-limitFPS={}",
@@ -141,7 +148,11 @@ pub async fn run(cfg: &Config, mods: Vec<String>, process_start: std::time::Inst
             std::path::Path::new(SERVER_ROOT).join("mpmissions"),
             cfg.claim_path.join("mpmissions"),
         )?;
-        wait_for_ports_free(port).await?;
+        tokio::select! {
+            free = wait_for_ports_free(port) => free?,
+            _ = sigterm.recv() => return Ok(()),
+            _ = sigint.recv() => return Ok(()),
+        }
     }
 
     if let Some(connect) = &cfg.client_connect {
@@ -260,9 +271,6 @@ pub async fn run(cfg: &Config, mods: Vec<String>, process_start: std::time::Inst
     // shutdown -- directly relevant to `wait_for_ports_free` above, since
     // a clean shutdown releases the port range far more promptly than an
     // orphaned process does.
-    let mut sigterm =
-        signal(SignalKind::terminate()).context("failed to install SIGTERM handler")?;
-    let mut sigint = signal(SignalKind::interrupt()).context("failed to install SIGINT handler")?;
     let status = tokio::select! {
         status = child.wait() => status.context("failed to wait for arma3server")?,
         _ = sigterm.recv() => {
