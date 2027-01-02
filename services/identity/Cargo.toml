@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 observability = { path = "../../crates/observability" }
+shutdown = { path = "../../crates/shutdown" }
 anyhow = "1.0.103"
 authn = { path = "../../crates/authn" }
 axum = { version = "0.8.9", features = ["query"] }

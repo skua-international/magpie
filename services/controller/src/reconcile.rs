@@ -49,6 +49,7 @@ use kube::runtime::controller::Action;
 use kube::runtime::finalizer::{Event as FinalizerEvent, finalizer};
 use kube::runtime::watcher;
 use kube::{Client, Resource, ResourceExt};
+use shutdown::Shutdown;
 use sync_client::SyncClient;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -81,7 +82,16 @@ struct Ctx {
     pool: sqlx::PgPool,
 }
 
-pub fn spawn(client: Client, pool: sqlx::PgPool, cfg: Arc<Config>) -> anyhow::Result<()> {
+/// Starts both reconcilers. The returned future resolves once they have
+/// stopped, which they do after `shutdown` is requested and the
+/// reconciles already running are done -- rather than being cut between
+/// two writes to the cluster.
+pub fn spawn(
+    client: Client,
+    pool: sqlx::PgPool,
+    cfg: Arc<Config>,
+    shutdown: &Shutdown,
+) -> anyhow::Result<impl Future<Output = ()> + use<>> {
     let sync_client = SyncClient::new(&cfg.sync_daemon_url)?;
     let ctx = Arc::new(Ctx {
         client: client.clone(),
@@ -91,10 +101,12 @@ pub fn spawn(client: Client, pool: sqlx::PgPool, cfg: Arc<Config>) -> anyhow::Re
     });
     let api: Api<ArmaServer> = Api::namespaced(client.clone(), &ctx.cfg.namespace);
 
-    tokio::spawn({
+    let servers = tokio::spawn({
         let ctx = ctx.clone();
+        let shutdown = shutdown.requested();
         async move {
             Controller::new(api, watcher::Config::default())
+                .graceful_shutdown_on(shutdown)
                 .run(reconcile, error_policy, ctx)
                 .for_each(|res| async move {
                     if let Err(e) = res {
@@ -106,8 +118,10 @@ pub fn spawn(client: Client, pool: sqlx::PgPool, cfg: Arc<Config>) -> anyhow::Re
     });
 
     let hc_api: Api<HeadlessClient> = Api::namespaced(client, &ctx.cfg.namespace);
-    tokio::spawn(async move {
+    let shutdown = shutdown.requested();
+    let headless_clients = tokio::spawn(async move {
         Controller::new(hc_api, watcher::Config::default())
+            .graceful_shutdown_on(shutdown)
             .run(reconcile_hc, hc_error_policy, ctx)
             .for_each(|res| async move {
                 if let Err(e) = res {
@@ -116,7 +130,9 @@ pub fn spawn(client: Client, pool: sqlx::PgPool, cfg: Arc<Config>) -> anyhow::Re
             })
             .await;
     });
-    Ok(())
+    Ok(async move {
+        let _ = tokio::join!(servers, headless_clients);
+    })
 }
 
 type FinalizerError = kube::runtime::finalizer::Error<ReconcileError>;

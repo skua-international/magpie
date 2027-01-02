@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 observability = { path = "../../crates/observability" }
+shutdown = { path = "../../crates/shutdown" }
 opentelemetry = "0.32.0"
 anyhow = "1.0.103"
 authn = { path = "../../crates/authn" }
