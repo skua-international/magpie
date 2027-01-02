@@ -13,6 +13,7 @@ use connectrpc::Router as ConnectRouter;
 use kube::Client;
 use secrets::Session;
 use service::{Shared, SyncServiceImpl};
+use shutdown::Shutdown;
 use steam_sync::cache::SyncState;
 use steam_sync::steam::{CmPool, SteamAuth};
 use tracing::{error, info, warn};
@@ -20,7 +21,7 @@ use tracing::{error, info, warn};
 // Only set when built with `--features dhat-heap` (a throwaway profiling
 // build, never the production image) -- dhat's Profiler flushes its
 // allocation trace to disk on Drop, which requires main() to actually
-// return normally. Without with_graceful_shutdown below, kubelet's SIGTERM
+// return normally. Without crates/shutdown, kubelet's SIGTERM
 // just gets SIGKILLed after the grace period with no unwind at all, so a
 // profiling run would silently produce no output.
 #[cfg(feature = "dhat-heap")]
@@ -60,6 +61,7 @@ async fn main() -> Result<()> {
     // last one shuts the exporters down and stops the non-blocking log
     // writer, silently discarding whatever is still buffered.
     let telemetry = std::sync::Arc::new(observability::init("sync-daemon")?);
+    let shutdown = Shutdown::listen()?;
 
     let cfg = Config::from_env()?;
 
@@ -262,32 +264,7 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
     info!("Listening on {}", cfg.listen_addr);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    shutdown.serve(listener, app).await?;
 
     Ok(())
-}
-
-/// Resolves on SIGTERM (what kubelet sends on pod deletion/scale-down) or
-/// Ctrl+C -- lets main() return normally instead of being SIGKILLed after
-/// the grace period, which matters for the dhat-heap profiling build (see
-/// its own comment above) but is generally correct behavior regardless.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-    };
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler")
-            .recv()
-            .await;
-    };
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
-    info!("received shutdown signal, shutting down gracefully");
 }

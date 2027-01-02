@@ -1,0 +1,13 @@
+[package]
+name = "shutdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+tokio = { version = "1.53.0", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tokio = { version = "1.53.0", features = ["io-util", "rt-multi-thread"] }

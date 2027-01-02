@@ -22,6 +22,7 @@ use controller::config::Config;
 use controller::postgres_bootstrap::{self, AppPostgresConfig};
 use controller::reconcile;
 use kube::Client;
+use shutdown::Shutdown;
 use tracing::info;
 
 #[tokio::main]
@@ -40,6 +41,7 @@ async fn main() -> Result<()> {
     // last one shuts the exporters down and stops the non-blocking log
     // writer, silently discarding whatever is still buffered.
     let telemetry = std::sync::Arc::new(observability::init("controller")?);
+    let shutdown = Shutdown::listen()?;
 
     let cfg = Arc::new(Config::from_env()?);
 
@@ -72,7 +74,7 @@ async fn main() -> Result<()> {
     )
     .await?;
 
-    reconcile::spawn(client, pool, cfg)?;
+    let reconcilers = reconcile::spawn(client, pool, cfg, &shutdown)?;
 
     // Only ever bound once every startup step above (kube::Client,
     // Postgres pool, app-role bootstrap) has already succeeded -- so
@@ -100,6 +102,6 @@ async fn main() -> Result<()> {
         );
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await?;
     info!("healthz listening on :8080");
-    axum::serve(listener, app).await?;
+    shutdown.serve_with(listener, app, reconcilers).await?;
     Ok(())
 }

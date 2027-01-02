@@ -16,6 +16,7 @@ use axum::routing::{get, post};
 use config::Config;
 use handlers::AppState;
 use oauth::OAuthProvider;
+use shutdown::Shutdown;
 use tracing::{info, warn};
 
 #[tokio::main]
@@ -29,6 +30,7 @@ async fn main() -> Result<()> {
     // (axum handlers are Fn, not FnOnce) while `main` keeps its own
     // reference alive for the process's lifetime.
     let telemetry = std::sync::Arc::new(observability::init("identity")?);
+    let shutdown = Shutdown::listen()?;
 
     let cfg = Config::from_env()?;
 
@@ -128,7 +130,7 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
     info!("listening on {}", cfg.listen_addr);
-    axum::serve(listener, app).await?;
+    shutdown.serve(listener, app).await?;
 
     Ok(())
 }

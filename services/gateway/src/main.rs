@@ -19,6 +19,7 @@ use connectrpc::Router as ConnectRouter;
 use gateway::config::Config;
 use gateway::service::ServerServiceImpl;
 use kube::Client;
+use shutdown::Shutdown;
 use sync_client::SyncClient;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::info;
@@ -58,6 +59,7 @@ async fn main() -> Result<()> {
     // last one shuts the exporters down and stops the non-blocking log
     // writer, silently discarding whatever is still buffered.
     let telemetry = std::sync::Arc::new(observability::init("gateway")?);
+    let shutdown = Shutdown::listen()?;
 
     let cfg = Config::from_env()?;
 
@@ -127,7 +129,7 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
     info!("listening on {}", cfg.listen_addr);
-    axum::serve(listener, app).await?;
+    shutdown.serve(listener, app).await?;
 
     Ok(())
 }
